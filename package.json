@@ -1,0 +1,12 @@
+{
+  "name": "just-the-steps",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A browser extension that pulls the steps out of a tutorial page, with its code blocks.",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test",
+    "icons": "python3 tools/make-icons.py",
+    "zip": "rm -f just-the-steps.zip && zip -r just-the-steps.zip manifest.json panel.html panel.css panel.js src icons README.md LICENSE"
+  }
+}
