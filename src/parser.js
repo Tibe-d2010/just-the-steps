@@ -297,5 +297,404 @@
     return hasStepWord(s) || NUM_PREFIX_CONTENT_RE.test(s);
   }
 
-  // __P3__
+  function visibleElements(root) {
+    const out = [];
+    (function walk(node) {
+      for (const c of node.children) {
+        if (c.type !== 'element') continue;
+        if (isSkipped(c)) continue;
+        out.push(c);
+        walk(c);
+      }
+    })(root);
+    return out;
+  }
+
+  // Reading-order stream: headings, text and code blocks, with no double counting.
+  function buildStream(root) {
+    const tokens = [];
+    (function walk(node) {
+      for (const c of node.children) {
+        if (c.type === 'text') {
+          const t = cleanText(c.text);
+          if (t) tokens.push({ type: 'text', text: t });
+          continue;
+        }
+        if (isSkipped(c)) continue;
+        if (HEADING_RE.test(c.tag)) {
+          const txt = cleanText(textOf(c));
+          if (txt) tokens.push({ type: 'heading', level: Number(c.tag[1]), text: txt, el: c });
+          continue;
+        }
+        if (c.tag === 'pre') {
+          const raw = cleanCode(rawText(c));
+          if (raw) tokens.push({ type: 'code', text: raw });
+          continue;
+        }
+        if (c.tag === 'code') {
+          if (isBlockCode(c)) {
+            const raw = cleanCode(rawText(c));
+            if (raw) tokens.push({ type: 'code', text: raw });
+          }
+          continue;
+        }
+        if (c.tag === 'br') { tokens.push({ type: 'break' }); continue; }
+        const block = BLOCK_TAGS.has(c.tag);
+        if (block) tokens.push({ type: 'break' });
+        walk(c);
+        if (block) tokens.push({ type: 'break' });
+      }
+    })(root);
+    return tokens;
+  }
+
+  function contextOf(el) {
+    let inMain = false;
+    let hint = false;
+    for (let p = el && el.parent; p && p.tag !== '#root'; p = p.parent) {
+      const a = p.attrs || {};
+      if (p.tag === 'main' || p.tag === 'article' || a.role === 'main') inMain = true;
+      const s = String(a.class || '') + ' ' + String(a.id || '');
+      if (/(?:^|[\s_-])(?:step|steps|steps\d+|instructions?|recipe|tutorial|how-?to|guide|directions|method|procedure|walkthrough)(?:$|[\s_-])/i.test(s)) hint = true;
+    }
+    return { inMain: inMain, hint: hint };
+  }
+
+  const MAX_STEP_TEXT = 4000;
+
+  function finishText(raw, code, sub, el, skipNodes) {
+    let text = stripStepPrefix(raw);
+    if (text.length > MAX_STEP_TEXT) text = text.slice(0, MAX_STEP_TEXT).trim() + '\u2026';
+    return {
+      text: text,
+      code: code,
+      sub: sub,
+      textLen: text.length,
+      linkChars: linkCharsOf(el, skipNodes),
+      startedWithStepWord: hasStepWord(raw)
+    };
+  }
+
+  function hasContent(step) {
+    return Boolean(step.text || step.code.length || step.sub.length);
+  }
+
+  function directLi(el) {
+    return el.children.filter(function (c) { return c.type === 'element' && c.tag === 'li' && !isHidden(c); });
+  }
+
+  function collectSubSteps(li) {
+    const sub = [];
+    function fromList(list) {
+      for (const item of list.children) {
+        if (item.type !== 'element' || item.tag !== 'li' || isHidden(item)) continue;
+        const info = collectCodeBlocks(item);
+        const skip = new Set(info.nodes);
+        for (const c of item.children) {
+          if (c.type === 'element' && (c.tag === 'ul' || c.tag === 'ol')) skip.add(c);
+        }
+        const t = cleanText(textOf(item, skip));
+        if (t) sub.push(t);
+        for (const c of item.children) {
+          if (c.type === 'element' && (c.tag === 'ul' || c.tag === 'ol') && !isHidden(c)) fromList(c);
+        }
+      }
+    }
+    for (const c of li.children) {
+      if (c.type !== 'element' || isHidden(c)) continue;
+      if (c.tag === 'ul' || c.tag === 'ol') fromList(c);
+      else if (c.tag === 'div' || c.tag === 'section') {
+        for (const d of c.children) {
+          if (d.type === 'element' && (d.tag === 'ul' || d.tag === 'ol') && !isHidden(d)) fromList(d);
+        }
+      }
+    }
+    return sub;
+  }
+
+  function stepFromListItem(li) {
+    const info = collectCodeBlocks(li);
+    const sub = collectSubSteps(li);
+    const skip = new Set(info.nodes);
+    for (const c of li.children) {
+      if (c.type === 'element' && (c.tag === 'ul' || c.tag === 'ol')) skip.add(c);
+    }
+    const raw = cleanText(textOf(li, skip));
+    return finishText(raw, info.texts, sub, li, skip);
+  }
+
+  function stepFromContainer(el) {
+    const info = collectCodeBlocks(el);
+    const skip = new Set(info.nodes);
+    return finishText(cleanText(textOf(el, skip)), info.texts, [], el, skip);
+  }
+
+  function candidateFromOrderedList(ol) {
+    if (ol.tag !== 'ol') return null;
+    const items = directLi(ol);
+    if (items.length < 2) return null;
+    const steps = items.map(stepFromListItem).filter(hasContent);
+    if (steps.length < 2) return null;
+    return Object.assign({ kind: 'ol', steps: steps }, contextOf(ol));
+  }
+
+  function candidateFromPatternList(list) {
+    const items = directLi(list);
+    if (items.length < 2) return null;
+    const matched = [];
+    for (const li of items) {
+      const info = collectCodeBlocks(li);
+      const raw = cleanText(textOf(li, new Set(info.nodes)));
+      if (hasStepPrefix(raw)) matched.push(li);
+    }
+    if (matched.length < 2 || matched.length < Math.ceil(items.length / 2)) return null;
+    const steps = matched.map(stepFromListItem).filter(hasContent);
+    if (steps.length < 2) return null;
+    return Object.assign({ kind: 'pattern-list', steps: steps }, contextOf(list));
+  }
+
+  function isStepHeadingText(text) {
+    return /\bstep\b/i.test(text) || PART_WORD_RE.test(text) || NUM_PREFIX_CONTENT_RE.test(text);
+  }
+
+  function candidateFromHeadings(stream) {
+    const steps = [];
+    let inMain = false;
+    let hint = false;
+    for (let i = 0; i < stream.length; i++) {
+      const t = stream[i];
+      if (t.type !== 'heading' || !isStepHeadingText(t.text)) continue;
+      const ctx = contextOf(t.el);
+      if (ctx.inMain) inMain = true;
+      if (ctx.hint) hint = true;
+      const texts = [];
+      const codes = [];
+      for (let j = i + 1; j < stream.length; j++) {
+        const s = stream[j];
+        if (s.type === 'heading' && (isStepHeadingText(s.text) || s.level <= t.level)) break;
+        if (s.type === 'text' || s.type === 'heading') texts.push(s.text);
+        else if (s.type === 'code' && codes.length < 8) codes.push(s.text);
+      }
+      const headText = stripStepPrefix(t.text);
+      const body = cleanText(texts.join(' '));
+      let text;
+      if (headText && body) text = headText.replace(/[:.\-\u2013\u2014]$/, '') + ': ' + body;
+      else text = headText || body;
+      if (text.length > MAX_STEP_TEXT) text = text.slice(0, MAX_STEP_TEXT).trim() + '\u2026';
+      steps.push({ text: text, code: codes, sub: [], textLen: text.length, linkChars: 0, startedWithStepWord: hasStepWord(t.text) });
+    }
+    if (steps.length < 2) return null;
+    return { kind: 'headings', steps: steps, inMain: inMain, hint: hint };
+  }
+
+  const STEP_BLOCK_TOKEN_RE = /^(?:step|steps\d+|step[-_]?\d+|instruction|step[-_](?:item|block|card|box|content|body|row|panel|section))$/i;
+
+  function hasStepMarker(el) {
+    if (el.tag === 'ul' || el.tag === 'ol' || el.tag === 'li' || el.tag === 'pre' || el.tag === 'code' || HEADING_RE.test(el.tag)) return false;
+    const a = el.attrs || {};
+    if ('data-step' in a) return true;
+    const cls = String(a.class || '');
+    if (cls.split(/\s+/).some(function (t) { return STEP_BLOCK_TOKEN_RE.test(t); })) return true;
+    return STEP_BLOCK_TOKEN_RE.test(String(a.id || ''));
+  }
+
+  function candidateFromStepBlocks(elements) {
+    const marked = elements.filter(hasStepMarker);
+    if (marked.length < 2) return null;
+    const set = new Set(marked);
+    const inner = marked.filter(function (el) {
+      for (let p = el.parent; p; p = p.parent) if (set.has(p)) return false;
+      return true;
+    });
+    if (inner.length < 2) return null;
+    const steps = inner.map(stepFromContainer).filter(hasContent);
+    if (steps.length < 2) return null;
+    return Object.assign({ kind: 'step-blocks', steps: steps, els: inner }, contextOf(inner[0].parent));
+  }
+
+  const PREFIX_PARENTS = new Set(['div', 'section', 'article', 'main', 'body', 'td', 'blockquote']);
+
+  function candidateFromSiblingPrefixes(elements) {
+    const out = [];
+    for (const parent of elements) {
+      if (!PREFIX_PARENTS.has(parent.tag)) continue;
+      const kids = parent.children.filter(function (c) { return c.type === 'element' && !isHidden(c) && !SKIP_TAGS.has(c.tag); });
+      if (kids.length < 2) continue;
+      const matched = [];
+      for (const k of kids) {
+        if (k.tag === 'ul' || k.tag === 'ol' || k.tag === 'pre' || HEADING_RE.test(k.tag)) continue;
+        const info = collectCodeBlocks(k);
+        const raw = cleanText(textOf(k, new Set(info.nodes)));
+        if (hasStepPrefix(raw)) matched.push(k);
+      }
+      if (matched.length < 2 || matched.length < Math.ceil(kids.length / 2)) continue;
+      const steps = matched.map(stepFromContainer).filter(hasContent);
+      if (steps.length >= 2) out.push(Object.assign({ kind: 'prefix-blocks', steps: steps, els: matched }, contextOf(parent)));
+    }
+    return out;
+  }
+
+  function scoreCandidate(c) {
+    const n = c.steps.length;
+    let score;
+    if (c.kind === 'ol') score = 8 + 2 * Math.min(n, 30);
+    else if (c.kind === 'headings') score = 10 + 2.5 * Math.min(n, 30);
+    else if (c.kind === 'pattern-list') score = 6 + 2 * Math.min(n, 30);
+    else score = 4 + 1.5 * Math.min(n, 30);
+    if (n > 40) score -= (n - 40) * 0.3;
+
+    let totalLen = 0;
+    let codeSteps = 0;
+    let subCount = 0;
+    let linkOnly = 0;
+    let tiny = 0;
+    let stepWords = 0;
+    for (const s of c.steps) {
+      totalLen += s.textLen;
+      if (s.code.length) codeSteps++;
+      subCount += s.sub.length;
+      if (s.linkChars > 0 && s.linkChars / Math.max(1, s.textLen) > 0.6) linkOnly++;
+      if (s.textLen < 12 && !s.code.length && !s.sub.length) tiny++;
+      if (s.startedWithStepWord) stepWords++;
+    }
+    score += Math.min(6, totalLen / n / 25);
+    score += Math.min(3, codeSteps * 0.6);
+    score += Math.min(2, subCount * 0.4);
+    score -= linkOnly * 1.8;
+    score -= tiny * 0.8;
+    score += stepWords * 0.8;
+    if (c.inMain) score += 1.5;
+    if (c.hint) score += 2;
+    return score;
+  }
+
+  function collectHeadings(stream) {
+    const out = [];
+    const seen = new Set();
+    for (const t of stream) {
+      if (t.type !== 'heading') continue;
+      const text = cleanText(t.text);
+      if (text.length < 2) continue;
+      const short = text.length > 140 ? text.slice(0, 139).trim() + '\u2026' : text;
+      if (seen.has(short)) continue;
+      seen.add(short);
+      out.push(short);
+      if (out.length >= 12) break;
+    }
+    return out;
+  }
+
+  function collectLinks(root) {
+    const out = [];
+    const seen = new Set();
+    (function walk(node) {
+      if (out.length >= 12) return;
+      for (const c of node.children) {
+        if (c.type !== 'element') continue;
+        if (isSkipped(c)) continue;
+        if (c.tag === 'a') {
+          const href = String((c.attrs && c.attrs.href) || '').trim();
+          if (!href || href[0] === '#' || /^javascript:/i.test(href)) continue;
+          const text = cleanText(textOf(c));
+          if (text.length < 2 || seen.has(href)) continue;
+          seen.add(href);
+          out.push({ text: text.length > 90 ? text.slice(0, 89).trim() + '\u2026' : text, href: href });
+          continue;
+        }
+        walk(c);
+        if (out.length >= 12) return;
+      }
+    })(root);
+    return out;
+  }
+
+  function extract(html) {
+    const root = parseHTML(html || '');
+    const stream = buildStream(root);
+    const elements = visibleElements(root);
+    const candidates = [];
+
+    for (const el of elements) {
+      if (el.tag === 'ol') {
+        const c = candidateFromOrderedList(el);
+        if (c) candidates.push(c);
+      } else if (el.tag === 'ul' || el.tag === 'menu') {
+        const c = candidateFromPatternList(el);
+        if (c) candidates.push(c);
+      }
+    }
+    const hc = candidateFromHeadings(stream);
+    if (hc) candidates.push(hc);
+    const bc = candidateFromStepBlocks(elements);
+    if (bc) candidates.push(bc);
+    for (const c of candidateFromSiblingPrefixes(elements)) candidates.push(c);
+
+    // A wrapper block (for example <body> around two step wrappers) is not a
+    // step candidate when one of its matched elements holds another candidate.
+    function contains(anc, node) {
+      for (let p = node.parent; p; p = p.parent) if (p === anc) return true;
+      return false;
+    }
+    const marked = candidates.filter(function (c) { return c.els && c.els.length; });
+    const keep = candidates.filter(function (c) {
+      if (!c.els) return true;
+      return !marked.some(function (d) {
+        if (d === c) return false;
+        return c.els.some(function (a) { return d.els.some(function (b) { return b !== a && contains(a, b); }); });
+      });
+    });
+
+    let best = null;
+    let bestScore = -Infinity;
+    for (const c of keep) {
+      c.score = scoreCandidate(c);
+      if (c.score > bestScore) { best = c; bestScore = c.score; }
+    }
+    return {
+      steps: best ? best.steps.map(function (s) { return { text: s.text, code: s.code, sub: s.sub }; }) : [],
+      source: best ? best.kind : null,
+      score: best ? Math.round(bestScore * 100) / 100 : null,
+      headings: collectHeadings(stream),
+      links: collectLinks(root)
+    };
+  }
+
+  function codeFence(code) {
+    let longest = 0;
+    const runs = code.match(/`+/g) || [];
+    for (const r of runs) longest = Math.max(longest, r.length);
+    return '`'.repeat(Math.max(3, longest + 1));
+  }
+
+  function formatForCopy(steps, title, options) {
+    const opts = options || {};
+    const keepCode = opts.keepCode !== false;
+    const lines = [];
+    const head = cleanText(title || '');
+    if (head) { lines.push(head); lines.push(''); }
+    (steps || []).forEach(function (step, i) {
+      const text = cleanText(step.text || '');
+      lines.push((i + 1) + '.' + (text ? ' ' + text : ''));
+      for (const sub of step.sub || []) lines.push('   - ' + cleanText(sub));
+      if (keepCode) {
+        for (const code of step.code || []) {
+          const fence = codeFence(code);
+          lines.push('   ' + fence);
+          for (const line of String(code).split('\n')) lines.push(line ? '   ' + line : '');
+          lines.push('   ' + fence);
+        }
+      }
+      if (i < steps.length - 1) lines.push('');
+    });
+    return lines.join('\n');
+  }
+
+  return {
+    parseHTML: parseHTML,
+    extract: extract,
+    formatForCopy: formatForCopy,
+    stripStepPrefix: stripStepPrefix,
+    cleanText: cleanText,
+    cleanCode: cleanCode
+  };
 });
