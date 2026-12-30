@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Just the Steps</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <img src="icons/icon48.png" alt="" width="20" height="20">
+      <span class="brand-name">Just the Steps</span>
+    </div>
+    <nav class="top-actions" aria-label="Panel views">
+      <button type="button" id="btn-how" class="btn btn-ghost" aria-pressed="false">How it works</button>
+      <button type="button" id="btn-settings" class="btn btn-ghost" aria-pressed="false">Settings</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="view-steps" class="view">
+      <div class="page-meta">
+        <p id="page-title" class="page-title"></p>
+        <p id="page-host" class="page-host"></p>
+      </div>
+
+      <p id="status" class="status" role="status" hidden></p>
+
+      <div id="toolbar" class="toolbar" hidden>
+        <button type="button" id="btn-copy-all" class="btn btn-primary">Copy all steps</button>
+        <button type="button" id="btn-rescan" class="btn">Scan again</button>
+        <button type="button" id="btn-side" class="btn" hidden>Open in side panel</button>
+      </div>
+
+      <p id="progress" class="progress" hidden></p>
+      <ol id="steps" class="steps" aria-label="Steps"></ol>
+
+      <div id="empty" class="empty" hidden>
+        <p id="empty-title" class="empty-title"></p>
+        <p id="empty-text" class="empty-text"></p>
+        <div id="summary"></div>
+      </div>
+    </section>
+
+    <section id="view-how" class="view" hidden>
+      <div class="card">
+        <h2>How it works</h2>
+        <ol class="how-list">
+          <li><strong>Open a tutorial, recipe or guide.</strong> Any normal web page.</li>
+          <li><strong>Click the Just the Steps button.</strong> The extension reads only that page, only now.</li>
+          <li><strong>Tick the steps you finish.</strong> Ticks are saved for the address of this page.</li>
+          <li><strong>Tap Copy all steps</strong> to paste the steps into a note or a message. Code blocks come with them.</li>
+        </ol>
+      </div>
+      <div class="card">
+        <h3>What it looks for</h3>
+        <p>Just the Steps looks for:</p>
+        <ul class="plain-list">
+          <li>numbered lists (<code>&lt;ol&gt;</code> with <code>&lt;li&gt;</code> items)</li>
+          <li>headings that contain the word "step", such as "Step 1: Install"</li>
+          <li>list items or blocks that start with "Step 1", "1." or "2)"</li>
+          <li>blocks marked as steps with a class or attribute, such as <code>class="step"</code></li>
+        </ul>
+        <p>When a page has many lists, it picks the one that looks most like steps. Navigation menus and link lists lose points. Lists with plain text and code blocks gain points.</p>
+        <p>A code block is a <code>&lt;pre&gt;</code> block, or a <code>&lt;code&gt;</code> block with lines or with no other text around it.</p>
+      </div>
+      <div class="card">
+        <h3>When no steps are found</h3>
+        <p>Some pages do not use steps. Then the panel shows the page title, the headings and the links it found. You still get a short summary.</p>
+      </div>
+      <div class="card">
+        <h3>Privacy</h3>
+        <p>There are no accounts, no analytics and no server. The extension reads the text of a page only when you click the button. Nothing leaves your browser.</p>
+      </div>
+    </section>
+
+    <section id="view-settings" class="view" hidden>
+      <div class="card">
+        <h2>Settings</h2>
+        <fieldset class="seg" id="theme-group">
+          <legend>Theme</legend>
+          <label><input type="radio" name="theme" value="system"><span>System</span></label>
+          <label><input type="radio" name="theme" value="light"><span>Light</span></label>
+          <label><input type="radio" name="theme" value="dark"><span>Dark</span></label>
+        </fieldset>
+        <label class="switch-row" for="keep-code">
+          <span>
+            <strong>Keep code blocks</strong>
+            <small>Show code with each step and include it in the copy.</small>
+          </span>
+          <input type="checkbox" id="keep-code" class="switch" role="switch">
+        </label>
+        <p class="note">These two settings are saved in your browser only. Ticks are saved per page address in <code>storage.local</code>.</p>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="src/parser.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>
