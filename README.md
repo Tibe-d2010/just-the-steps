@@ -54,7 +54,6 @@ src/parser.js          Pure step parser and HTML tree builder. Runs in the brows
 tests/parser.test.js   Real HTML cases, run with node --test
 tools/make-icons.py    Draws the icons locally with the Python standard library
 icons/                 icon16.png, icon48.png, icon128.png
-just-the-steps.zip     The unpacked files, zipped and ready to share
 LICENSE                MIT
 package.json           Test, icon and zip scripts
 ```
@@ -73,13 +72,13 @@ The tests cover: ordered lists, "Step 1:" headings inside divs, list items that 
 
 ## Sharing the zip
 
-`just-the-steps.zip` in this folder holds the extension files. To make it again:
+Run `npm run zip` (or the `zip` command below) to make `just-the-steps.zip` in the project folder. The zip is not stored in the repo, so it never goes stale.
 
 ```
 zip -r just-the-steps.zip manifest.json panel.html panel.css panel.js src icons README.md LICENSE
 ```
 
-or run `npm run zip`. To load the shared copy, unzip it into a folder and load that folder as unpacked. Chrome cannot install plain zip files directly; it needs a folder or a `.crx` from the Chrome Web Store.
+To load a shared copy, unzip it into a folder and load that folder as unpacked. Chrome cannot install plain zip files directly; it needs a folder or a `.crx` from the Chrome Web Store.
 
 ## Good to know
 
